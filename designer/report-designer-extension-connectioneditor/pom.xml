@@ -53,10 +53,6 @@
       <artifactId>commons-configuration2</artifactId>
     </dependency>
     <dependency>
-      <groupId>javadbf</groupId>
-      <artifactId>javadbf</artifactId>
-    </dependency>
-    <dependency>
       <groupId>javax.xml</groupId>
       <artifactId>jaxrpc-api</artifactId>
     </dependency>
