@@ -103,7 +103,6 @@
     <pdi-json-plugin.version>11.1.0.0-SNAPSHOT</pdi-json-plugin.version>
     <license.header.file>license/templates/licenseHeader.txt</license.header.file>
     <hamcrest.version>1.3</hamcrest.version>
-    <javadbf.version>20081125</javadbf.version>
     <scannotation.version>1.0.2</scannotation.version>
     <olap4j.version>1.2.0</olap4j.version>
     <equinox.version>3.3.0-v20070426</equinox.version>
@@ -374,17 +373,6 @@
         <groupId>org.apache.commons</groupId>
         <artifactId>commons-configuration2</artifactId>
         <version>${commons-configuration2.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>javadbf</groupId>
-        <artifactId>javadbf</artifactId>
-        <version>${javadbf.version}</version>
-        <exclusions>
-          <exclusion>
-            <artifactId>*</artifactId>
-            <groupId>*</groupId>
-          </exclusion>
-        </exclusions>
       </dependency>
       <dependency>
         <groupId>javax.xml</groupId>
