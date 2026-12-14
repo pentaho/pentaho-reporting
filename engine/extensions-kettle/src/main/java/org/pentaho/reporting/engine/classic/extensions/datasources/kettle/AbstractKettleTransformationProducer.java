@@ -37,6 +37,7 @@ import org.pentaho.reporting.libraries.formula.EvaluationException;
 import org.pentaho.reporting.libraries.formula.FormulaContext;
 import org.pentaho.reporting.libraries.formula.parser.ParseException;
 import org.pentaho.reporting.libraries.resourceloader.ResourceKey;
+import org.pentaho.reporting.libraries.resourceloader.ResourceKeyUtils;
 import org.pentaho.reporting.libraries.resourceloader.ResourceManager;
 
 import javax.swing.table.TableModel;
@@ -405,14 +406,7 @@ public abstract class AbstractKettleTransformationProducer implements KettleTran
   }
 
   protected String computeFullFilename( ResourceKey key ) {
-    while ( key != null ) {
-      final Object identifier = key.getIdentifier();
-      if ( identifier instanceof File ) {
-        final File file = (File) identifier;
-        return file.getAbsolutePath();
-      }
-      key = key.getParent();
-    }
-    return null;
+    final File file = ResourceKeyUtils.getContextAsFile( key );
+    return file == null ? null : file.getAbsolutePath();
   }
 }

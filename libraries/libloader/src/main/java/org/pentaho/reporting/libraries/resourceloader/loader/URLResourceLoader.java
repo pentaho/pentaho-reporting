@@ -25,9 +25,14 @@ import org.pentaho.reporting.libraries.resourceloader.ResourceLoader;
 import org.pentaho.reporting.libraries.resourceloader.ResourceLoadingException;
 
 import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Creation-Date: 05.04.2006, 15:32:36
@@ -37,6 +42,7 @@ import java.util.Map;
 public class URLResourceLoader implements ResourceLoader {
   public static final String SCHEMA_NAME = URLResourceLoader.class.getName();
   private static final Log logger = LogFactory.getLog( URLResourceLoader.class );
+  private static final Pattern NON_ASCII_PATTERN = Pattern.compile( "[^\\x00-\\x7F]+" );
 
   public URLResourceLoader() {
   }
@@ -64,7 +70,11 @@ public class URLResourceLoader implements ResourceLoader {
    */
   public ResourceKey createKey( final Object value, final Map factoryKeys ) throws ResourceKeyCreationException {
     if ( value instanceof URL ) {
-      return new ResourceKey( SCHEMA_NAME, value, factoryKeys );
+      try {
+        return new ResourceKey( SCHEMA_NAME, encodeUrl( (URL) value ), factoryKeys );
+      } catch ( MalformedURLException | URISyntaxException e ) {
+        throw new ResourceKeyCreationException( "Malformed value: " + value, e );
+      }
     }
     if ( value instanceof String ) {
       String valueString = (String) value;
@@ -73,14 +83,12 @@ public class URLResourceLoader implements ResourceLoader {
       // directly ..
       if ( valueString.indexOf( "://" ) >= 0 || valueString.startsWith( "file:/" ) ) {
         try {
-          // query parameters might contain ' ' (space) that must be escaped
-          // other 'special' characters shouldn't need escaping, as they are
-          // relaxedQueryChars in Tomcat config
-          return new ResourceKey( SCHEMA_NAME, new URL( valueString.replace( " ", "%20" ) ), factoryKeys );
+          return new ResourceKey( SCHEMA_NAME, encodeUrl( new URL( valueString.replace( " ", "%20" ) ) ),
+            factoryKeys );
 
-        } catch ( MalformedURLException mfue ) {
+        } catch ( MalformedURLException | URISyntaxException mfue ) {
           // we dont take this easy!
-          throw new ResourceKeyCreationException( "Malformed value: " + value );
+          throw new ResourceKeyCreationException( "Malformed value: " + value, mfue );
         }
       }
     }
@@ -91,6 +99,8 @@ public class URLResourceLoader implements ResourceLoader {
   /**
    * Derives a new resource key from the given key. If neither a path nor new factory-keys are given, the parent key is
    * returned.
+   * References retain URL query and fragment semantics. Existing percent escapes are preserved.
+   * Unicode characters are encoded without normalization to preserve resource identity.
    *
    * @param parent      the parent
    * @param path        the derived path (can be null).
@@ -108,9 +118,10 @@ public class URLResourceLoader implements ResourceLoader {
     try {
       final URL url;
       if ( path != null ) {
-        url = new URL( (URL) parent.getIdentifier(), path );
+        final URL parentUrl = encodeUrl( (URL) parent.getIdentifier() );
+        url = encodeUrl( new URL( parentUrl, path.replace( " ", "%20" ) ) );
       } else {
-        url = (URL) parent.getIdentifier();
+        url = encodeUrl( (URL) parent.getIdentifier() );
       }
 
       final Map map;
@@ -122,9 +133,53 @@ public class URLResourceLoader implements ResourceLoader {
         map = parent.getFactoryParameters();
       }
       return new ResourceKey( parent.getSchema(), url, map );
-    } catch ( MalformedURLException e ) {
-      throw new ResourceKeyCreationException( "Malformed value: " + path );
+    } catch ( MalformedURLException | URISyntaxException e ) {
+      throw new ResourceKeyCreationException( "Malformed value: " + path, e );
     }
+  }
+
+  private static URL encodeUrl( final URL url ) throws URISyntaxException, MalformedURLException {
+    final URI uri;
+    if ( url.getAuthority() == null && !url.getPath().startsWith( "/" ) ) {
+      uri = new URI( url.getProtocol(), url.getFile(), url.getRef() );
+    } else {
+      uri = new URI( url.getProtocol(), url.getAuthority(), url.getPath(), url.getQuery(), url.getRef() );
+    }
+    return new URL( url, encodeUri( uri ) );
+  }
+
+  private static String encodeUri( final URI uri ) throws URISyntaxException {
+    final String value = uri.toString();
+    if ( !StandardCharsets.UTF_8.newEncoder().canEncode( value ) ) {
+      throw new URISyntaxException( value, "Invalid Unicode in resource URL" );
+    }
+    // URI.toASCIIString() normalizes Unicode to NFC, which can change filenames.
+    final String encoded = NON_ASCII_PATTERN.matcher( value )
+      .replaceAll( match -> URLEncoder.encode( match.group(), StandardCharsets.UTF_8 ) );
+    if ( uri.getRawAuthority() == null ) {
+      return preserveEscapes( encoded );
+    }
+
+    final int authorityStart = encoded.indexOf( "//" ) + 2;
+    if ( authorityStart < 2 ) {
+      throw new URISyntaxException( value, "Invalid URL authority" );
+    }
+    int authorityEnd = encoded.length();
+    for ( char separator : new char[] { '/', '?', '#' } ) {
+      final int separatorIndex = encoded.indexOf( separator, authorityStart );
+      if ( separatorIndex >= 0 ) {
+        authorityEnd = Math.min( authorityEnd, separatorIndex );
+      }
+    }
+    final String authority = encoded.substring( authorityStart, authorityEnd );
+    // URI leaves IPv6 scope escapes unchanged only when the authority starts with the IPv6 literal.
+    return preserveEscapes( encoded.substring( 0, authorityStart ) )
+      + ( authority.startsWith( "[" ) ? authority : preserveEscapes( authority ) )
+      + preserveEscapes( encoded.substring( authorityEnd ) );
+  }
+
+  private static String preserveEscapes( final String encoded ) {
+    return encoded.replaceAll( "%25([0-9a-fA-F]{2})", "%$1" );
   }
 
   public URL toURL( final ResourceKey key ) {

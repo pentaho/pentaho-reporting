@@ -22,6 +22,7 @@ import org.apache.commons.vfs2.FileSystemException;
 import org.apache.commons.vfs2.FileSystemManager;
 import org.apache.commons.vfs2.VFS;
 import org.pentaho.reporting.libraries.resourceloader.ResourceKey;
+import org.pentaho.reporting.libraries.resourceloader.ResourceKeyUtils;
 import org.pentaho.reporting.libraries.resourceloader.ResourceManager;
 
 import java.io.File;
@@ -74,7 +75,7 @@ public class SchemaResolver {
       return catalogUrl;
     }
 
-    final File contextAsFile = getContextAsFile( contextKey );
+    final File contextAsFile = ResourceKeyUtils.getContextAsFile( contextKey );
     if ( contextAsFile == null ) {
       return catalogUrl;
     }
@@ -85,18 +86,6 @@ public class SchemaResolver {
     }
 
     return catalogUrl;
-  }
-
-  private static File getContextAsFile( ResourceKey key ) {
-    while ( key != null ) {
-      final Object identifier = key.getIdentifier();
-      if ( identifier instanceof File ) {
-        return (File) identifier;
-      }
-
-      key = key.getParent();
-    }
-    return null;
   }
 
 }

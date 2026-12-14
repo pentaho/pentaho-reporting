@@ -27,10 +27,12 @@ import org.pentaho.reporting.libraries.resourceloader.ResourceException;
 import org.pentaho.reporting.libraries.resourceloader.ResourceKey;
 import org.pentaho.reporting.libraries.resourceloader.ResourceKeyCreationException;
 import org.pentaho.reporting.libraries.resourceloader.ResourceManager;
+import org.pentaho.reporting.libraries.resourceloader.loader.URLResourceLoader;
 import org.w3c.dom.Document;
 import org.w3c.dom.Node;
 
 import java.io.File;
+import java.net.URL;
 import java.util.ArrayList;
 
 /**
@@ -96,7 +98,25 @@ public class KettleTransFromFileProducer extends AbstractKettleTransformationPro
   private ResourceKey createKey( final ResourceManager resourceManager,
                                  final ResourceKey contextKey ) throws ResourceKeyCreationException {
     try {
-      return resourceManager.deriveKey( contextKey, transformationFile );
+      final ResourceKey key = resourceManager.deriveKey( contextKey, transformationFile );
+      if ( key.getIdentifier() instanceof URL && "file".equalsIgnoreCase( ( (URL) key.getIdentifier() ).getProtocol() )
+        && !transformationFile.matches( "[a-zA-Z][a-zA-Z0-9+.-]*:.*" )
+        && ( transformationFile.indexOf( '#' ) >= 0 || transformationFile.indexOf( '?' ) >= 0
+          || transformationFile.indexOf( '%' ) >= 0 ) ) {
+        // A file path uses these characters literally; bundle and non-file references retain their own semantics.
+        ResourceKey urlContext = contextKey;
+        while ( urlContext != null ) {
+          if ( URLResourceLoader.SCHEMA_NAME.equals( urlContext.getSchema() )
+            && urlContext.getIdentifier() instanceof URL
+            && "file".equalsIgnoreCase( ( (URL) urlContext.getIdentifier() ).getProtocol() ) ) {
+            final String path = transformationFile.replace( "%", "%25" ).replace( "#", "%23" )
+              .replace( "?", "%3F" );
+            return resourceManager.deriveKey( urlContext, path );
+          }
+          urlContext = urlContext.getParent();
+        }
+      }
+      return key;
     } catch ( ResourceKeyCreationException e ) {
       // failure is expected ..
     }
