@@ -26,6 +26,7 @@ import org.pentaho.reporting.libraries.docbundle.DocumentMetaData;
 import org.pentaho.reporting.libraries.docbundle.ODFMetaAttributeNames;
 import org.pentaho.reporting.libraries.docbundle.WriteableDocumentMetaData;
 import org.pentaho.reporting.libraries.resourceloader.ResourceKey;
+import org.pentaho.reporting.libraries.resourceloader.ResourceKeyUtils;
 import org.pentaho.reporting.libraries.resourceloader.ResourceManager;
 
 import java.io.File;
@@ -41,15 +42,7 @@ public class DesignTimeUtil {
   }
 
   public static File getContextAsFile( ResourceKey key ) {
-    while ( key != null ) {
-      final Object identifier = key.getIdentifier();
-      if ( identifier instanceof File ) {
-        return (File) identifier;
-      }
-
-      key = key.getParent();
-    }
-    return null;
+    return ResourceKeyUtils.getContextAsFile( key );
   }
 
   public static ResourceKey getContextKey( final AbstractReportDefinition reportDefinition ) {
