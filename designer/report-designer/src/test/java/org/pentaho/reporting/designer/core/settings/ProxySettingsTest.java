@@ -91,6 +91,14 @@ public class ProxySettingsTest {
 
       System.setProperty( ProxySettings.SOCKS_PROXY_HOST, "proxy.example" );
       assertNotNull( requestSocksCredentials( "proxy.example", 1080 ) );
+      for ( String value : new String[] { "0", "invalid" } ) {
+        System.setProperty( ProxySettings.SOCKS_PROXY_PORT, value );
+        assertNotNull( requestSocksCredentials( "proxy.example", 1080 ) );
+        assertNull( requestSocksCredentials( "proxy.example", 1081 ) );
+      }
+      System.setProperty( ProxySettings.SOCKS_PROXY_PORT, "0x439" );
+      assertNotNull( requestSocksCredentials( "proxy.example", 1081 ) );
+
       System.setProperty( ProxySettings.SOCKS_PROXY_PORT, "1081" );
       assertNull( requestSocksCredentials( "proxy.example", 1080 ) );
       assertNull( requestSocksCredentials( "other.example", 1081 ) );

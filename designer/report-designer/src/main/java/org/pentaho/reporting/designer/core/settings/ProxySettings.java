@@ -45,9 +45,10 @@ public class ProxySettings {
 
       // The JDK reports SOCKS5 as SERVER, so match the active proxy endpoint instead.
       final String host = System.getProperty( SOCKS_PROXY_HOST );
-      final int port = ParserUtil.parseInt( System.getProperty( SOCKS_PROXY_PORT, "1080" ), -1 );
+      // The JDK uses the default SOCKS port for missing, malformed or zero values.
+      final int port = Integer.getInteger( SOCKS_PROXY_PORT, 0 );
       return !StringUtils.isEmpty( host, true ) && host.equalsIgnoreCase( getRequestingHost() )
-        && port > 0 && port == getRequestingPort();
+        && port >= 0 && getRequestingPort() == ( port == 0 ? 1080 : port );
     }
   }
 
