@@ -55,7 +55,16 @@ public class ProxySettingsTest {
   }
 
   @Test
-  public void expiredRepositorySessionIsNotRetriedWithProxyCredentials() throws Exception {
+  public void expiredCookieOnlySessionIsNotRetriedWithProxyCredentials() throws Exception {
+    assertSingleUnauthorizedRequest( null );
+  }
+
+  @Test
+  public void expiredSessionWithBasicAuthIsNotRetriedWithProxyCredentials() throws Exception {
+    assertSingleUnauthorizedRequest( "Basic dXNlcjp0ZXN0" );
+  }
+
+  private void assertSingleUnauthorizedRequest( String authorization ) throws Exception {
     AtomicInteger requests = new AtomicInteger();
     HttpServer server = HttpServer.create( new InetSocketAddress( "127.0.0.1", 0 ), 0 );
     server.createContext( "/", exchange -> {
@@ -70,7 +79,9 @@ public class ProxySettingsTest {
       connection.setConnectTimeout( 5000 );
       connection.setReadTimeout( 5000 );
       connection.setRequestProperty( "Cookie", "JSESSIONID=expired" );
-      connection.setRequestProperty( "Authorization", "Basic dXNlcjp0ZXN0" );
+      if ( authorization != null ) {
+        connection.setRequestProperty( "Authorization", authorization );
+      }
       int status = connection.getResponseCode();
       connection.disconnect();
       assertEquals( 1, requests.get() );
