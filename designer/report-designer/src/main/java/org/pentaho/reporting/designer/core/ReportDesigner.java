@@ -127,6 +127,9 @@ public class ReportDesigner {
         }
         frame.initWindowLocations( files );
         frame.setVisible( true );
+        if ( splashScreen != null ) {
+          splashScreen.dispose();
+        }
       } catch ( Exception t ) {
         if ( splashScreen != null ) {
           splashScreen.dispose();
