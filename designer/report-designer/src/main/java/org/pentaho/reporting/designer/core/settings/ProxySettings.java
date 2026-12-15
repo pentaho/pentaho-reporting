@@ -31,12 +31,23 @@ public class ProxySettings {
   private class SettingsAuthenticator extends Authenticator {
     @Override
     protected PasswordAuthentication getPasswordAuthentication() {
-      // The JDK reports SOCKS5 proxy challenges as SERVER, unlike HTTP proxies.
-      if ( getRequestorType() != RequestorType.PROXY && !"SOCKS5".equalsIgnoreCase( getRequestingProtocol() ) ) {
+      // Returning credentials for a repository 401 makes Java retry with the proxy login.
+      if ( !isProxyChallenge() ) {
         return null;
       }
-      return new PasswordAuthentication( getProxyUser(),
-        getProxyPassword().toCharArray() );
+      return new PasswordAuthentication( getProxyUser(), getProxyPassword().toCharArray() );
+    }
+
+    private boolean isProxyChallenge() {
+      if ( !"SOCKS5".equalsIgnoreCase( getRequestingProtocol() ) ) {
+        return getRequestorType() == RequestorType.PROXY;
+      }
+
+      // The JDK reports SOCKS5 as SERVER, so match the active proxy endpoint instead.
+      final String host = System.getProperty( SOCKS_PROXY_HOST );
+      final int port = ParserUtil.parseInt( System.getProperty( SOCKS_PROXY_PORT, "1080" ), -1 );
+      return !StringUtils.isEmpty( host, true ) && host.equalsIgnoreCase( getRequestingHost() )
+        && port > 0 && port == getRequestingPort();
     }
   }
 
