@@ -23,6 +23,8 @@ import jakarta.ws.rs.client.Entity;
 
 import org.glassfish.jersey.client.ClientConfig;
 import org.glassfish.jersey.client.ClientProperties;
+import org.glassfish.jersey.apache.connector.ApacheClientProperties;
+import org.glassfish.jersey.apache.connector.ApacheConnectorProvider;
 import org.glassfish.jersey.client.authentication.HttpAuthenticationFeature;
 import org.apache.commons.logging.Log;
 
@@ -37,13 +39,8 @@ import org.pentaho.platform.util.RepositoryPathEncoder;
 import org.pentaho.reporting.libraries.base.util.FastStack;
 import org.pentaho.reporting.libraries.base.util.URLEncoder;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
-import java.net.CookieHandler;
-import java.net.CookieManager;
-import java.net.CookiePolicy;
 import java.net.URLDecoder;
 import java.text.MessageFormat;
 import java.util.ArrayList;
@@ -120,19 +117,22 @@ public class JCRSolutionFileModel implements SolutionFileModel {
     this.url = url;
     descriptionEntries = new HashMap<>();
 
-    CookieHandler.setDefault( new CookieManager( null, CookiePolicy.ACCEPT_ALL ) );
-
     final ClientConfig config = new ClientConfig();
     config.property( ClientProperties.FOLLOW_REDIRECTS, true );
     config.property( ClientProperties.READ_TIMEOUT, timeout );
+    config.property( ApacheClientProperties.DISABLE_COOKIES, true );
+    config.property( ApacheClientProperties.USE_SYSTEM_PROPERTIES, true );
+    config.property( ApacheClientProperties.CREDENTIALS_PROVIDER, new ProxyScopedCredentialsProvider() );
 
     if ( sessionId != null && !sessionId.isEmpty() ) {
       // Session-based authentication: use JSESSIONID cookie instead of basic auth
       final String cookieValue = "JSESSIONID=" + sessionId;
+      config.connectorProvider( new ApacheConnectorProvider() );
       this.client = ClientBuilder.newClient( config )
         .register( (jakarta.ws.rs.client.ClientRequestFilter) requestContext ->
           requestContext.getHeaders().putSingle( "Cookie", cookieValue ) );
     } else {
+      config.connectorProvider( new SessionAwareConnectorProvider( new ApacheConnectorProvider() ) );
       HttpAuthenticationFeature feature = HttpAuthenticationFeature.basic( username, password );
       this.client = ClientBuilder.newClient( config ).register( feature );
     }
@@ -452,8 +452,7 @@ public class JCRSolutionFileModel implements SolutionFileModel {
     String service = MessageFormat.format( UPLOAD_SERVICE,
       URLEncoder.encodeUTF8( normalizePath( b.toString() ).replace( "!", "%21" ).replace( "+", "%2B" ) ) );
     final WebTarget target = client.target( url + service );
-    final ByteArrayInputStream stream = new ByteArrayInputStream( data );
-    Entity<InputStream> entity = Entity.entity( stream, MediaType.APPLICATION_OCTET_STREAM_TYPE );
+    Entity<byte[]> entity = Entity.entity( data, MediaType.APPLICATION_OCTET_STREAM_TYPE );
     Response response = target.request().put( entity );
     int status = response.getStatus();
 

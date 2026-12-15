@@ -31,8 +31,8 @@ public class ProxySettings {
   private class SettingsAuthenticator extends Authenticator {
     @Override
     protected PasswordAuthentication getPasswordAuthentication() {
-      return new PasswordAuthentication( getProxyUser(),
-        getProxyPassword().toCharArray() );
+      return getProxyPasswordAuthentication(
+        getRequestorType(), getRequestingProtocol(), getRequestingHost(), getRequestingPort() );
     }
   }
 
@@ -69,6 +69,45 @@ public class ProxySettings {
 
   public void installAuthenticator() {
     Authenticator.setDefault( new SettingsAuthenticator() );
+  }
+
+  PasswordAuthentication getProxyPasswordAuthentication( final Authenticator.RequestorType requestorType,
+                                                          final String protocol,
+                                                          final String requestingHost,
+                                                          final int requestingPort ) {
+    final ProxyType proxyType = getProxyType();
+    final String proxyUser = getProxyUser();
+    if ( proxyType == null || proxyType == ProxyType.NO_PROXY || StringUtils.isEmpty( proxyUser, true ) ) {
+      return null;
+    }
+
+    final boolean proxyChallenge = requestorType == Authenticator.RequestorType.PROXY
+      && isConfiguredHttpProxyEndpoint( protocol, requestingHost, requestingPort );
+    final boolean socksChallenge = "SOCKS5".equalsIgnoreCase( protocol )
+      && !StringUtils.isEmpty( System.getProperty( SOCKS_PROXY_HOST ), true );
+    if ( proxyChallenge || socksChallenge ) {
+      return new PasswordAuthentication( proxyUser, getProxyPassword().toCharArray() );
+    }
+    return null;
+  }
+
+  private boolean isConfiguredHttpProxyEndpoint( final String protocol, final String requestingHost,
+                                                 final int requestingPort ) {
+    if ( StringUtils.isEmpty( requestingHost, true ) ) {
+      return false;
+    }
+    final String scheme = "https".equalsIgnoreCase( protocol ) ? "https" : "http"; //NON-NLS
+    final String configuredHost = System.getProperty( scheme + ".proxyHost" ); //NON-NLS
+    final String configuredPort = System.getProperty( scheme + ".proxyPort" ); //NON-NLS
+    if ( StringUtils.isEmpty( configuredHost, true ) || StringUtils.isEmpty( configuredPort, true ) ) {
+      return false;
+    }
+    try {
+      return requestingHost.equalsIgnoreCase( configuredHost )
+        && requestingPort == Integer.parseInt( configuredPort );
+    } catch ( NumberFormatException e ) {
+      return false;
+    }
   }
 
   public ProxyType getProxyType() {

@@ -15,12 +15,20 @@
 package org.pentaho.reporting.libraries.pensol;
 
 import jakarta.ws.rs.client.Client;
+import jakarta.ws.rs.client.ClientBuilder;
+import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.client.Invocation;
 import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.Response;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import org.apache.commons.vfs2.FileName;
 import org.apache.commons.vfs2.FileSystemException;
 import org.apache.http.HttpStatus;
+import org.glassfish.jersey.apache.connector.ApacheClientProperties;
+import org.glassfish.jersey.apache.connector.ApacheConnectorProvider;
+import org.glassfish.jersey.client.ClientConfig;
+import org.glassfish.jersey.client.authentication.HttpAuthenticationFeature;
 import org.junit.Test;
 import org.mockito.MockedStatic;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileDto;
@@ -33,6 +41,13 @@ import jakarta.ws.rs.core.MediaType;
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.net.HttpCookie;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -153,6 +168,18 @@ public class JCRSolutionFileModelTest {
   }
 
   @Test
+  public void basicAuthClientUsesSystemPropertiesAndIsolatesCookies() throws Exception {
+    JCRSolutionFileModel model =
+      new JCRSolutionFileModel( TEST_SERVER_URL, "user", "pass", 5000, null );
+
+    Client client = clientFrom( model );
+    assertEquals( Boolean.TRUE,
+      client.getConfiguration().getProperty( ApacheClientProperties.USE_SYSTEM_PROPERTIES ) );
+    assertEquals( Boolean.TRUE,
+      client.getConfiguration().getProperty( ApacheClientProperties.DISABLE_COOKIES ) );
+  }
+
+  @Test
   public void testConstructor5ArgWithSessionIdCreatesModelSuccessfully() {
     // Non-empty sessionId → cookie-based auth branch
     final JCRSolutionFileModel model =
@@ -161,14 +188,46 @@ public class JCRSolutionFileModelTest {
   }
 
   @Test
+  public void sessionIdClientDoesNotWriteResponseCookiesToGlobalHandler() throws Exception {
+    HttpServer server = HttpServer.create( new InetSocketAddress( "localhost", 0 ), 0 );
+    server.createContext( "/", exchange -> {
+      assertEquals( "JSESSIONID=SSO-123", exchange.getRequestHeaders().getFirst( "Cookie" ) );
+      exchange.getResponseHeaders().add( "Set-Cookie", "JSESSIONID=SERVER-ROTATED; Path=/" );
+      byte[] response = ExpiredSessionHandler.RESPONSE.getBytes( StandardCharsets.UTF_8 );
+      exchange.getResponseHeaders().add( "Content-Type", "application/xml" );
+      exchange.sendResponseHeaders( 200, response.length );
+      exchange.getResponseBody().write( response );
+      exchange.close();
+    } );
+    server.start();
+
+    CookieHandler originalCookieHandler = CookieHandler.getDefault();
+    CookieManager globalCookies = new CookieManager( null, CookiePolicy.ACCEPT_ALL );
+    CookieHandler.setDefault( globalCookies );
+    try {
+      JCRSolutionFileModel model = new JCRSolutionFileModel(
+        "http://localhost:" + server.getAddress().getPort(), "user", "pass", 5000, "SSO-123" );
+      model.refresh();
+
+      Client client = clientFrom( model );
+      assertEquals( Boolean.TRUE,
+        client.getConfiguration().getProperty( ApacheClientProperties.USE_SYSTEM_PROPERTIES ) );
+      assertEquals( Boolean.TRUE,
+        client.getConfiguration().getProperty( ApacheClientProperties.DISABLE_COOKIES ) );
+      assertTrue( globalCookies.getCookieStore().getCookies().isEmpty() );
+    } finally {
+      CookieHandler.setDefault( originalCookieHandler );
+      server.stop( 0 );
+    }
+  }
+
+  @Test
   public void testSessionIdAuthFilterAddsJSessionIdCookieHeader() throws Exception {
     // Build a session-based model, then invoke the registered request filter directly so the
     // cookie-injecting lambda runs and sets the JSESSIONID cookie header.
     final JCRSolutionFileModel model =
       new JCRSolutionFileModel( TEST_SERVER_URL, "user", "", 5000, "SID-123" );
-    final java.lang.reflect.Field f = JCRSolutionFileModel.class.getDeclaredField( "client" );
-    f.setAccessible( true );
-    final Client client = (Client) f.get( model );
+    final Client client = clientFrom( model );
 
     jakarta.ws.rs.client.ClientRequestFilter filter = null;
     for ( final Object inst : client.getConfiguration().getInstances() ) {
@@ -195,6 +254,153 @@ public class JCRSolutionFileModelTest {
     final JCRSolutionFileModel model =
       new JCRSolutionFileModel( TEST_SERVER_URL, "user", "pass", 5000 );
     assertThat( model, is( instanceOf( JCRSolutionFileModel.class ) ) );
+  }
+
+  @Test
+  public void basicAuthRefreshRecoversOnceFromExpiredSessionWithoutChangingGlobalCookieHandler() throws Exception {
+    HttpServer server = HttpServer.create( new InetSocketAddress( "localhost", 0 ), 0 );
+    ExpiredSessionHandler handler = new ExpiredSessionHandler();
+    server.createContext( "/", handler );
+    server.start();
+
+    CookieHandler originalCookieHandler = CookieHandler.getDefault();
+    CookieManager globalCookies = new CookieManager( null, CookiePolicy.ACCEPT_ALL );
+    globalCookies.getCookieStore().add(
+      URI.create( "http://localhost:" + server.getAddress().getPort() ),
+      new HttpCookie( "GLOBAL", "must-not-leak" ) );
+    CookieHandler.setDefault( globalCookies );
+    try {
+      JCRSolutionFileModel model = new JCRSolutionFileModel(
+        "http://localhost:" + server.getAddress().getPort(), "valid-user", "valid-password", 5000 );
+
+      model.refresh();
+      assertEquals( 1, handler.requestCount );
+      assertFalse( handler.receivedGlobalCookie );
+      assertSame( globalCookies, CookieHandler.getDefault() );
+
+      handler.expired = true;
+      model.refresh();
+      assertEquals( 3, handler.requestCount );
+      assertTrue( handler.receivedExpiredCookie );
+      assertTrue( handler.retriedWithoutCookie );
+      assertFalse( handler.receivedGlobalCookie );
+      assertSame( globalCookies, CookieHandler.getDefault() );
+
+      model.refresh();
+      assertEquals( 4, handler.requestCount );
+      assertTrue( handler.receivedRenewedCookie );
+    } finally {
+      CookieHandler.setDefault( originalCookieHandler );
+      server.stop( 0 );
+    }
+  }
+
+  @Test
+  public void staleSessionRetryReplaysBufferedUploadEntity() throws Exception {
+    HttpServer server = HttpServer.create( new InetSocketAddress( "localhost", 0 ), 0 );
+    ExpiredSessionHandler handler = new ExpiredSessionHandler();
+    server.createContext( "/", handler );
+    server.start();
+
+    ClientConfig config = new ClientConfig();
+    config.property( ApacheClientProperties.DISABLE_COOKIES, true );
+    config.connectorProvider( new SessionAwareConnectorProvider( new ApacheConnectorProvider() ) );
+    Client client = ClientBuilder.newClient( config )
+      .register( HttpAuthenticationFeature.basic( "valid-user", "valid-password" ) );
+    byte[] report = "repeatable-report".getBytes( StandardCharsets.UTF_8 );
+    try {
+      try ( Response response =
+              client.target( "http://localhost:" + server.getAddress().getPort() )
+                .request()
+                .put( Entity.entity( report, MediaType.APPLICATION_OCTET_STREAM_TYPE ) ) ) {
+        assertEquals( 200, response.getStatus() );
+      }
+
+      handler.expired = true;
+      try ( Response response =
+              client.target( "http://localhost:" + server.getAddress().getPort() )
+                .request()
+                .put( Entity.entity( report, MediaType.APPLICATION_OCTET_STREAM_TYPE ) ) ) {
+        assertEquals( 200, response.getStatus() );
+      }
+
+      assertEquals( 3, handler.requestCount );
+      assertArrayEquals( report, handler.retryBody );
+    } finally {
+      client.close();
+      server.stop( 0 );
+    }
+  }
+
+  private static final class ExpiredSessionHandler implements com.sun.net.httpserver.HttpHandler {
+    private static final String RESPONSE =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+        + "<repositoryFileTreeDto><file><folder>true</folder><hidden>false</hidden>"
+        + "<name></name><path>/</path><title></title></file></repositoryFileTreeDto>";
+
+    private int requestCount;
+    private boolean expired;
+    private boolean receivedExpiredCookie;
+    private boolean retriedWithoutCookie;
+    private boolean receivedRenewedCookie;
+    private boolean receivedGlobalCookie;
+    private byte[] retryBody;
+
+    @Override
+    public void handle( HttpExchange exchange ) throws IOException {
+      requestCount++;
+      String cookie = exchange.getRequestHeaders().getFirst( "Cookie" );
+      String authorization = exchange.getRequestHeaders().getFirst( "Authorization" );
+      boolean validAuthorization = "Basic dmFsaWQtdXNlcjp2YWxpZC1wYXNzd29yZA==".equals( authorization );
+      byte[] requestBody = exchange.getRequestBody().readAllBytes();
+      receivedGlobalCookie |= cookie != null && cookie.contains( "GLOBAL=must-not-leak" );
+
+      if ( expired && "JSESSIONID=S1".equals( cookie ) ) {
+        receivedExpiredCookie = true;
+        exchange.getResponseHeaders().add( "Set-Cookie", "JSESSIONID=S2; Path=/" );
+        exchange.getResponseHeaders().add( "WWW-Authenticate", "Basic realm=\"pentaho\"" );
+        exchange.sendResponseHeaders( 401, -1 );
+        exchange.close();
+        return;
+      }
+
+      if ( expired && cookie == null && validAuthorization ) {
+        retriedWithoutCookie = true;
+        retryBody = requestBody;
+        exchange.getResponseHeaders().add( "Set-Cookie", "JSESSIONID=S2; Path=/" );
+        sendRepository( exchange );
+        return;
+      }
+
+      if ( "JSESSIONID=S2".equals( cookie ) && validAuthorization ) {
+        receivedRenewedCookie = true;
+        sendRepository( exchange );
+        return;
+      }
+
+      if ( validAuthorization && cookie == null ) {
+        exchange.getResponseHeaders().add( "Set-Cookie", "JSESSIONID=S1; Path=/" );
+        sendRepository( exchange );
+        return;
+      }
+
+      exchange.sendResponseHeaders( 401, -1 );
+      exchange.close();
+    }
+
+    private void sendRepository( HttpExchange exchange ) throws IOException {
+      byte[] response = RESPONSE.getBytes( StandardCharsets.UTF_8 );
+      exchange.getResponseHeaders().add( "Content-Type", "application/xml" );
+      exchange.sendResponseHeaders( 200, response.length );
+      exchange.getResponseBody().write( response );
+      exchange.close();
+    }
+  }
+
+  private static Client clientFrom( JCRSolutionFileModel model ) throws Exception {
+    final java.lang.reflect.Field field = JCRSolutionFileModel.class.getDeclaredField( "client" );
+    field.setAccessible( true );
+    return (Client) field.get( model );
   }
 
   private Client mockClient( RepositoryFileTreeDto root ) {
