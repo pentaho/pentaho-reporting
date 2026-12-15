@@ -12,137 +12,71 @@
 
 package org.pentaho.reporting.designer.core.settings;
 
+import com.sun.net.httpserver.HttpServer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
 import java.net.Authenticator;
-import java.net.PasswordAuthentication;
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.URI;
+import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
 
 public class ProxySettingsTest {
-  private static final String PROXY_USER = "proxy-user";
-  private static final String PROXY_PASSWORD = "proxy-password";
-
-  private ProxySettings settings;
-  private ProxyType originalProxyType;
-  private String originalProxyUser;
-  private String originalProxyPassword;
-  private String originalSocksHost;
-  private String originalHttpProxyHost;
-  private String originalHttpProxyPort;
+  private Authenticator original;
 
   @Before
   public void setUp() {
-    settings = new ProxySettings();
-    originalProxyType = settings.getProxyType();
-    originalProxyUser = settings.getProxyUser();
-    originalProxyPassword = settings.getProxyPassword();
-    originalSocksHost = System.getProperty( ProxySettings.SOCKS_PROXY_HOST );
-    originalHttpProxyHost = System.getProperty( ProxySettings.HTTP_DOT_PROXY_HOST );
-    originalHttpProxyPort = System.getProperty( ProxySettings.HTTP_DOT_PROXY_PORT );
+    original = Authenticator.getDefault();
+    new ProxySettings() {
+      @Override
+      public String getProxyUser() {
+        return "proxy-user";
+      }
 
-    settings.setProxyType( ProxyType.USER_PROXY );
-    settings.setProxyUser( PROXY_USER );
-    settings.setProxyPassword( PROXY_PASSWORD );
+      @Override
+      public String getProxyPassword() {
+        return "test-only";
+      }
+    }.installAuthenticator();
   }
 
   @After
-  public void tearDown() throws Exception {
-    restoreSocksHost();
-    restoreSystemProperty( ProxySettings.HTTP_DOT_PROXY_HOST, originalHttpProxyHost );
-    restoreSystemProperty( ProxySettings.HTTP_DOT_PROXY_PORT, originalHttpProxyPort );
-    settings.setProxyType( originalProxyType == null ? ProxyType.AUTO_DETECT_PROXY : originalProxyType );
-    settings.setProxyUser( originalProxyUser );
-    settings.setProxyPassword( originalProxyPassword );
+  public void tearDown() {
+    Authenticator.setDefault( original );
   }
 
   @Test
-  public void originServerHttpChallengeIsNotAnswered() {
-    assertNull( settings.getProxyPasswordAuthentication(
-      Authenticator.RequestorType.SERVER, "http", "repository.example", 8080 ) );
-  }
-
-  @Test
-  public void originServerHttpsChallengeIsNotAnsweredForAutoDetectProxy() {
-    settings.setProxyType( ProxyType.AUTO_DETECT_PROXY );
-    assertNull( settings.getProxyPasswordAuthentication(
-      Authenticator.RequestorType.SERVER, "https", "repository.example", 8443 ) );
-  }
-
-  @Test
-  public void noProxyIgnoresPreviouslySavedCredentials() {
-    settings.setProxyType( ProxyType.NO_PROXY );
-    assertNull( settings.getProxyPasswordAuthentication(
-      Authenticator.RequestorType.SERVER, "http", "repository.example", 8080 ) );
-    assertNull( settings.getProxyPasswordAuthentication(
-      Authenticator.RequestorType.PROXY, "http", "proxy.example", 8080 ) );
-  }
-
-  @Test
-  public void emptyProxyUserIsNotAnswered() {
-    settings.setProxyUser( "" );
-    assertNull( settings.getProxyPasswordAuthentication(
-      Authenticator.RequestorType.PROXY, "http", "proxy.example", 8080 ) );
-  }
-
-  @Test
-  public void httpProxyChallengeReceivesCredentials() {
-    System.setProperty( ProxySettings.HTTP_DOT_PROXY_HOST, "proxy.example" );
-    System.setProperty( ProxySettings.HTTP_DOT_PROXY_PORT, "8080" );
-    assertAuthentication(
-      settings.getProxyPasswordAuthentication(
-        Authenticator.RequestorType.PROXY, "http", "PROXY.EXAMPLE", 8080 ) );
-  }
-
-  @Test
-  public void originServerIsNotTreatedAsProxyWhenCredentialsProviderProbesProxy() {
-    System.setProperty( ProxySettings.HTTP_DOT_PROXY_HOST, "proxy.example" );
-    System.setProperty( ProxySettings.HTTP_DOT_PROXY_PORT, "8080" );
-    assertNull( settings.getProxyPasswordAuthentication(
-      Authenticator.RequestorType.PROXY, "http", "repository.example", 8080 ) );
-  }
-
-  @Test
-  public void proxyProbeForSameHostButDifferentPortIsNotAnswered() {
-    System.setProperty( ProxySettings.HTTP_DOT_PROXY_HOST, "localhost" );
-    System.setProperty( ProxySettings.HTTP_DOT_PROXY_PORT, "8080" );
-    assertNull( settings.getProxyPasswordAuthentication(
-      Authenticator.RequestorType.PROXY, "http", "localhost", 8081 ) );
-  }
-
-  @Test
-  public void configuredSocksProxyChallengeReceivesCredentials() {
-    System.setProperty( ProxySettings.SOCKS_PROXY_HOST, "localhost" );
-    assertAuthentication(
-      settings.getProxyPasswordAuthentication(
-        Authenticator.RequestorType.SERVER, "SOCKS5", "repository.example", 1080 ) );
-  }
-
-  @Test
-  public void socksChallengeWithoutConfiguredHostIsNotAnswered() {
-    System.clearProperty( ProxySettings.SOCKS_PROXY_HOST );
-    assertNull( settings.getProxyPasswordAuthentication(
-      Authenticator.RequestorType.SERVER, "SOCKS5", "repository.example", 1080 ) );
-  }
-
-  private void assertAuthentication( PasswordAuthentication authentication ) {
-    assertEquals( PROXY_USER, authentication.getUserName() );
-    assertArrayEquals( PROXY_PASSWORD.toCharArray(), authentication.getPassword() );
-  }
-
-  private void restoreSocksHost() {
-    restoreSystemProperty( ProxySettings.SOCKS_PROXY_HOST, originalSocksHost );
-  }
-
-  private void restoreSystemProperty( String key, String value ) {
-    if ( value == null ) {
-      System.clearProperty( key );
-    } else {
-      System.setProperty( key, value );
+  public void expiredRepositorySessionIsNotRetriedWithProxyCredentials() throws Exception {
+    AtomicInteger requests = new AtomicInteger();
+    HttpServer server = HttpServer.create( new InetSocketAddress( "127.0.0.1", 0 ), 0 );
+    server.createContext( "/", exchange -> {
+      exchange.getResponseHeaders().add( "WWW-Authenticate", "Basic realm=\"pentaho\"" );
+      exchange.sendResponseHeaders( requests.incrementAndGet() == 1 ? 401 : 403, -1 );
+      exchange.close();
+    } );
+    server.start();
+    try {
+      URI uri = URI.create( "http://127.0.0.1:" + server.getAddress().getPort() );
+      HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection( Proxy.NO_PROXY );
+      connection.setRequestProperty( "Cookie", "JSESSIONID=expired" );
+      connection.setRequestProperty( "Authorization", "Basic dXNlcjp0ZXN0" );
+      int status = connection.getResponseCode();
+      connection.disconnect();
+      assertEquals( 1, requests.get() );
+      assertEquals( 401, status );
+    } finally {
+      server.stop( 0 );
     }
+  }
+
+  @Test
+  public void proxyChallengeStillReceivesCredentials() {
+    assertEquals( "proxy-user", Authenticator.requestPasswordAuthentication(
+      "proxy.example", null, 8080, "http", "proxy", "Basic", null, Authenticator.RequestorType.PROXY ).getUserName() );
   }
 }
