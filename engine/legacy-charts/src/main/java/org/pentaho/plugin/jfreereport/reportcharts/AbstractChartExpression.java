@@ -572,7 +572,7 @@ public abstract class AbstractChartExpression extends AbstractExpression impleme
       .equalsIgnoreCase( "true" );
 
     if ( !allowScriptEval ) {
-      logger.error( "Scripts are prevented from running by default in order to avoid"
+      logger.warn( "Scripts are prevented from running by default in order to avoid"
         + " potential remote code execution.  The system administrator must enable this capability." );
       return originalChart;
     }
