@@ -26,6 +26,7 @@ import org.pentaho.reporting.libraries.base.util.IOUtils;
 import org.pentaho.reporting.libraries.designtime.swing.filechooser.CommonFileChooser;
 import org.pentaho.reporting.libraries.designtime.swing.filechooser.FileChooserService;
 import org.pentaho.reporting.libraries.resourceloader.ResourceKey;
+import org.pentaho.reporting.libraries.resourceloader.ResourceKeyUtils;
 
 import javax.swing.*;
 import javax.swing.filechooser.FileFilter;
@@ -181,13 +182,6 @@ public final class SaveReportUtilities {
    * @return the current definition souurce, or <code>null</code> if there is none set
    */
   public static File getCurrentFile( ResourceKey definitionSource ) {
-    while ( definitionSource != null ) {
-      final Object identifier = definitionSource.getIdentifier();
-      if ( identifier instanceof File ) {
-        return (File) identifier;
-      }
-      definitionSource = definitionSource.getParent();
-    }
-    return null;
+    return ResourceKeyUtils.getContextAsFile( definitionSource );
   }
 }
