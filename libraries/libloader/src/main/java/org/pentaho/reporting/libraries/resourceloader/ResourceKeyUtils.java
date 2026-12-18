@@ -24,6 +24,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -38,6 +40,44 @@ public class ResourceKeyUtils {
   private static final String DELIMITER = ";";
   public static final String SERIALIZATION_PREFIX = "resourcekey:";
   private static final Log logger = LogFactory.getLog( ResourceManager.class );
+
+  /**
+   * Finds the nearest local file in a resource key's parent chain, or null for non-file resources.
+   * File URLs are decoded through URI conversion rather than treated as literal filenames.
+   *
+   * @param key the resource key, or null
+   * @return the local file, or null if no local file occurs in the parent chain
+   * @throws IllegalArgumentException if a file URL cannot be represented as a local file
+   */
+  public static File getContextAsFile( ResourceKey key ) {
+    while ( key != null ) {
+      final Object identifier = key.getIdentifier();
+      if ( identifier instanceof File ) {
+        return (File) identifier;
+      }
+      if ( identifier instanceof URL && "file".equalsIgnoreCase( ( (URL) identifier ).getProtocol() ) ) {
+        return fileFromUrl( (URL) identifier );
+      }
+      key = key.getParent();
+    }
+    return null;
+  }
+
+  private static File fileFromUrl( final URL url ) {
+    try {
+      final URI uri = url.toURI();
+      final String authority = uri.getAuthority();
+      if ( authority != null && !"localhost".equalsIgnoreCase( authority ) ) {
+        throw new IllegalArgumentException( "Non-local file resource URL authority: " + url );
+      }
+      if ( uri.isOpaque() ) {
+        throw new IllegalArgumentException( "Invalid file resource URL: " + url );
+      }
+      return new File( new URI( uri.getScheme(), null, uri.getPath(), null, null ) );
+    } catch ( URISyntaxException e ) {
+      throw new IllegalArgumentException( "Invalid file resource URL: " + url, e );
+    }
+  }
 
   /**
    * Returns a string representation of the ResourceKey based on the pieces that are passed as parameters
