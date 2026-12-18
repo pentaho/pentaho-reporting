@@ -15,6 +15,8 @@ package org.pentaho.reporting.libraries.resourceloader;
 
 import junit.framework.TestCase;
 
+import java.io.File;
+import java.net.URL;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -34,6 +36,38 @@ public class ResourceKeyUtilsTest extends TestCase {
 
   protected void setUp() throws Exception {
     LibLoaderBoot.getInstance().start();
+  }
+
+  public void testFindsLocalFilesThroughBundleParents() throws Exception {
+    final File file = new File( "/tmp/report directory/report #+% \u00e9.prpt" ).getAbsoluteFile();
+    final ResourceKey parent = new ResourceKey( "test", file.toURI().toURL(), null );
+    final ResourceKey bundleEntry = new ResourceKey( parent, "bundle", "content.xml", null );
+    assertEquals( file, ResourceKeyUtils.getContextAsFile( bundleEntry ) );
+    final File relative = new File( "report.prpt" );
+    assertSame( relative, ResourceKeyUtils.getContextAsFile( new ResourceKey( "test", relative, null ) ) );
+    assertNull( ResourceKeyUtils.getContextAsFile( null ) );
+    assertNull( ResourceKeyUtils.getContextAsFile( new ResourceKey( "test", new URL( "https://example.com/report" ), null ) ) );
+  }
+
+  public void testFileUrlContextIgnoresLocalAuthorityAndFragment() throws Exception {
+    final File expected = new File( "/tmp/report directory/report.prpt" );
+    for ( String value : new String[] {
+      "file://localhost/tmp/report%20directory/report.prpt",
+      "file:/tmp/report%20directory/report.prpt#section"
+    } ) {
+      final ResourceKey key = new ResourceKey( "test", new URL( value ), null );
+      assertEquals( expected, ResourceKeyUtils.getContextAsFile( key ) );
+    }
+  }
+
+  public void testFileUrlContextRejectsRemoteAuthority() throws Exception {
+    final ResourceKey key = new ResourceKey( "test", new URL( "file://server/tmp/report.prpt" ), null );
+    try {
+      ResourceKeyUtils.getContextAsFile( key );
+      fail( "Expected a non-local file URL authority to be rejected" );
+    } catch ( IllegalArgumentException expected ) {
+      // Non-local authorities must not be interpreted as local paths.
+    }
   }
 
   public void testGetFactoryParametersAsStringNoParameter() throws ResourceKeyCreationException {
